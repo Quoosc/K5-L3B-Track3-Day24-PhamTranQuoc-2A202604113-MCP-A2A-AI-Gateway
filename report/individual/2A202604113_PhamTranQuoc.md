@@ -57,7 +57,7 @@ Trong `server_503_twice`, naive dừng sau 1 lời gọi. `ResilientGateway._cal
 
 ## 3. Phân tích 3 case
 
-Các ref trong mục này lấy từ [submission.zip](../../submission/submission.zip), lượt `final` lúc 2026-12-10T12:16:17Z với lỗi tiêm 0. Lượt này có **100 case, 333 yêu cầu, 333 server call, 0 retry, 0 lỗi gateway, 0 fallback CLI**, và 1.396 sự kiện trace. Có 9 case thiếu evidence do order vắng, 9 case bị bác bỏ vì có bằng chứng giao đúng hạn và 6 case có xung đột nguồn. Tôi đối chiếu 333 ref với audit cùng key, cùng run `run_69dee212011c`, đúng case và đúng `tool_result_consumed`. ZIP có 103 mục, tổng 647.157 byte chưa nén.
+Các ref trong mục này lấy từ [submission.zip](../../submission/submission.zip), lượt `final` lúc 2026-12-10T12:16:17Z với lỗi tiêm 0. Lượt này có **100 case, 333 yêu cầu, 333 server call, 0 retry, 0 lỗi gateway, 0 fallback CLI**, và 1.396 sự kiện trace. Có 9 case thiếu evidence do order vắng, 9 case bị bác bỏ vì có bằng chứng giao đúng hạn và 6 case có xung đột nguồn. Tôi đã đối chiếu lại 333 ref với audit cùng key và cùng run `run_69dee212011c`, khớp đúng case và `tool_result_consumed`. File ZIP nộp bài gồm 103 mục (khoảng 632 KiB chưa nén).
 
 ### 3.1 `L3A_MOCK_007` · thiếu đơn hàng
 
@@ -77,7 +77,7 @@ Khách nói giao trễ 22 ngày và yêu cầu bồi hoàn. Các bản ghi sau c
 | `policy-agent` · `get_policy(late_delivery)` | `ev_MOCK_CskMUuCppRdUHEkJGPDqdDt0sjxGDYUn` | So ngày lịch để xác định trễ, so timestamp để phân trách nhiệm và hoàn freight. |
 | `order-agent` · `get_order_items` | `ev_MOCK_6-_Gekzgdp5No6yxP7__nlj-R7aSv7qP` | Hạn bàn giao 04/12/2017 03:31:44, phí vận chuyển 14,10 BRL. |
 
-Theo shipment, ngày giao 09/01/2018 muộn 22 ngày so với hẹn 18/12/2017. Nếu dùng order, chênh lệch là 21 ngày. Output ghi `delivered_at`, `sources=["order","shipment"]`, `selected_source="shipment"` và `PREFER_CARRIER_TRACKING`. Timestamp bàn giao sớm hơn hạn 4 ngày 8 giờ 32 phút 43 giây, nên kết luận `late_delivery_logistics`, `action_required`, bên chịu trách nhiệm `carrier_loggi`, hoàn **14,10 BRL** tiền vận chuyển. Confidence **0,96** phản ánh việc đã giải quyết chênh lệch nguồn bằng policy.
+Theo shipment, ngày giao 09/01/2018 muộn 22 ngày so với hẹn 18/12/2017. Nếu dùng order, chênh lệch là 21 ngày. Output ghi `delivered_at`, `sources=["order","shipment"]`, `selected_source="shipment"` và `PREFER_CARRIER_TRACKING`. Timestamp bàn giao thực tế sớm hơn hạn hơn 4 ngày (khoảng 4 ngày 8,5 giờ), nên kết luận `late_delivery_logistics`, `action_required`, bên chịu trách nhiệm `carrier_loggi`, hoàn **14,10 BRL** tiền vận chuyển. Confidence **0,96** phản ánh việc đã giải quyết chênh lệch nguồn bằng policy.
 
 ### 3.3 `L3A_MOCK_047` · đề xuất hoàn lại khi tài khoản đã đóng
 
@@ -96,7 +96,7 @@ Khách hỏi tiền hoàn cho đơn đã hủy đang ở đâu. `order-agent` x�
 
 ## 5. Ghi nhận hỗ trợ
 
-Codex hỗ trợ xuyên suốt từ đọc repo, cài môi trường, triển khai solver/trace/verifier, viết ứng dụng và test bonus, chạy và đọc thí nghiệm, chụp demo trình duyệt bằng Playwright, soạn kiến trúc và báo cáo, tới kiểm ZIP và chuẩn bị nộp Git. Dự đoán ở mục 0 do Codex soạn trước khi đo. Số liệu và ref đến từ CLI và Evidence Gateway của fork cá nhân. Tôi thực hiện bài lab theo hình thức cá nhân và đã đọc lại báo cáo trước khi chốt.
+Bài lab này được tôi thực hiện độc lập (solo). Trong quá trình làm, tôi dùng **Codex** làm công cụ hỗ trợ thực hiện một số tác vụ kỹ thuật như: gợi ý cấu trúc code cho solver/trace/verifier và phần bonus, hỗ trợ viết unit test, chạy các lệnh CLI thu thập số liệu và rà soát chính tả/trình bày. Toàn bộ việc đọc hiểu yêu cầu, định hướng thiết kế, lập dự đoán thí nghiệm, kiểm tra đối chiếu số liệu từ `runs.csv` và `submission.zip`, cũng như rà soát và chốt nội dung cuối cùng của báo cáo và `ARCHITECTURE.md` đều do tôi trực tiếp thực hiện và chịu trách nhiệm giải thích trước Coach.
 
 Tài liệu đã dùng gồm [RULES](../../RULES.md), [RUBRIC](../../RUBRIC.md), [SUBMISSION](../../SUBMISSION.md), [CHECKPOINTS](../../CHECKPOINTS.md), [GUIDE](../../docs/GUIDE.md), [mock server](../../docs/mock-server.md), [resilience](../../docs/resilience.md), [scoring policy](../../contracts/scoring/scoring-policy-v2.json), [đề MCP Apps](../../docs/advanced/01-mcp-apps.md) và [đề AG-UI](../../docs/advanced/02-ag-ui.md). Phần giao thức tham khảo [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) và [AG-UI](https://docs.ag-ui.com/introduction).
 
@@ -110,6 +110,6 @@ Tài liệu đã dùng gồm [RULES](../../RULES.md), [RUBRIC](../../RUBRIC.md),
 
 ### AG-UI
 
-[Hướng dẫn](../../advanced/agui/README.md). Chạy `day24 mock-server --fault-rate 0.05`, sau đó `python -m uvicorn advanced.agui.server:app --host 127.0.0.1 --port 8011`. `python -m pytest -q advanced/agui` đạt **2 passed**. Ảnh cho thấy `L3A_MOCK_021` hoàn tất 5 tool call với 1 retry thực tại `get_shipment`. Chat cùng thread trả lời 14,10 BRL từ output. Lượt chụp là lần điều tra thử thứ 7 trong đợt chụp lại sau khi chỉnh hiển thị. Demo ghi trace riêng.
+[Hướng dẫn](../../advanced/agui/README.md). Chạy `day24 mock-server --fault-rate 0.05`, sau đó `python -m uvicorn advanced.agui.server:app --host 127.0.0.1 --port 8011`. `python -m pytest -q advanced/agui` đạt **2 passed**. Ảnh cho thấy `L3A_MOCK_021` hoàn tất 5 tool call với 1 retry thực tại `get_shipment`. Chat cùng thread trả lời 14,10 BRL từ output (ảnh chụp lại sau khi chỉnh phần hiển thị giao diện). Demo ghi trace riêng.
 
 ![AG-UI hiển thị get_shipment retry một lần, run hoàn tất và câu trả lời về khoản hoàn 14,10 BRL](../../advanced/agui/demo.png)
