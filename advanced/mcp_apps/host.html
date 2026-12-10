@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case Review · Day 24</title>
+<style>
+:root { color-scheme: light; color:#211e18; background:#ebe8df; font:16px/1.5 "Segoe UI",sans-serif; }
+* { box-sizing:border-box; } body { margin:0; }
+header { background:#23251e; color:#fffaf0; padding:25px max(24px,calc((100vw - 1250px)/2)); }
+h1 { margin:0; font:600 3rem/1.12 "Segoe UI",sans-serif; letter-spacing:-.025em; }
+main { margin:0 auto; max-width:1298px; padding:24px; display:grid; gap:24px; grid-template-columns:225px minmax(0,1fr); }
+aside { border-top:2px solid #302e22; padding-top:20px; }
+h2 { font-size:.95rem; margin:24px 0 10px; }
+form { display:grid; gap:8px; } label { font-weight:650; }
+select,button { font:inherit; padding:9px; min-width:0; border:1px solid #8b8677; border-radius:5px; }
+select { color:inherit; background:#faf8f1; }
+button { background:#385132; color:#fff; cursor:pointer; border-color:#385132; }
+button:hover { background:#263c21; }
+:focus-visible { outline:3px solid #875623; outline-offset:3px; }
+ol { margin:0; padding:0; list-style:none; font: .8rem/1.5 ui-monospace,monospace; }
+li { padding:8px 0; border-bottom:1px solid #cfcbbe; overflow-wrap:anywhere; }
+iframe { display:block; width:100%; min-width:0; min-height:275px; border:1px solid #c5c0b0;
+  border-radius:10px; background:#fcfbf6; }
+#status { font-size:.86rem; color:#504a3c; } #status:empty { display:none; }
+@media(max-width:680px) { main { grid-template-columns:minmax(0,1fr); padding:16px; } h1 { font-size:2rem; } }
+</style>
+<header><h1>Duyệt hồ sơ</h1></header>
+<main>
+  <aside>
+    <form>
+      <label for="cases">Case đã xử lý</label>
+      <select id="cases" required></select>
+      <button type="submit">Mở hồ sơ</button>
+    </form>
+    <p id="status" role="status">Đang kết nối MCP</p>
+    <h2>Hồ sơ đã mở</h2>
+    <ol id="opened"></ol>
+  </aside>
+  <iframe id="view" title="Chi tiết hồ sơ MCP" sandbox="allow-scripts"></iframe>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const view = get('view');
+const opened = new Map();
+let current;
+let sequence = 0;
+let ready = false;
+
+function notify(method, params) {
+  view.contentWindow.postMessage({jsonrpc:'2.0', method, params}, '*');
+}
+function reply(id, data) {
+  view.contentWindow.postMessage({jsonrpc:'2.0', id, ...data}, '*');
+}
+async function call(name, args) {
+  const response = await fetch('/tools/' + name, {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(args)
+  });
+  if (!response.ok) throw new Error('MCP host không thể gọi tool.');
+  return response.json();
+}
+async function show(caseId) {
+  const request = ++sequence;
+  current = caseId;
+  get('status').textContent = 'Đang đọc ' + caseId;
+  notify('ui/notifications/tool-input', {arguments:{case_id:caseId}});
+  try {
+    const result = await call('review_case', {case_id:caseId});
+    if (request !== sequence) return;
+    notify('ui/notifications/tool-result', result);
+    if (result.isError) throw new Error(result.content[0].text);
+    if (!opened.has(caseId)) {
+      const row = document.createElement('li');
+      row.textContent = caseId;
+      get('opened').prepend(row);
+      opened.set(caseId, row);
+    }
+    get('status').textContent = opened.size + ' hồ sơ đã mở';
+  } catch (error) {
+    if (request === sequence) get('status').textContent = error.message;
+  }
+}
+
+window.addEventListener('message', async event => {
+  if (event.source !== view.contentWindow || event.data?.jsonrpc !== '2.0') return;
+  const {id, method, params} = event.data;
+  if (method === 'ui/initialize') {
+    reply(id, {result:{protocolVersion:'2026-01-26', hostInfo:{name:'Day 24 Case Review host',
+      version:'1.0.0'}, hostCapabilities:{serverTools:{}}, hostContext:{}}});
+  } else if (method === 'ui/notifications/initialized' && !ready) {
+    ready = true;
+    if (get('cases').value) await show(get('cases').value);
+  } else if (method === 'ui/notifications/size-changed' && Number.isFinite(params?.height)) {
+    view.style.height = Math.min(4500, Math.max(275, Math.ceil(params.height))) + 'px';
+  } else if (method === 'tools/call') {
+    if (!ready || params?.name !== 'flag_case' || params.arguments?.case_id !== current) {
+      reply(id, {error:{code:-32602, message:'Hồ sơ không còn mở.'}});
+      return;
+    }
+    try {
+      const args = params.arguments;
+      const result = await call('flag_case', {case_id:current, reason_code:args.reason_code});
+      if (!result.isError && opened.has(args.case_id)) {
+        opened.get(args.case_id).textContent = args.case_id + ' · đã đánh dấu';
+      }
+      reply(id, {result});
+    } catch (error) {
+      reply(id, {error:{code:-32603, message:error.message}});
+    }
+  }
+});
+document.querySelector('form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (ready) show(get('cases').value);
+});
+async function connect() {
+  try {
+    const responses = await Promise.all([fetch('/resource'), fetch('/cases')]);
+    if (responses.some(response => !response.ok)) throw new Error('Không kết nối được MCP host.');
+    const [resource, cases] = await Promise.all(responses.map(response => response.json()));
+    if (resource.mimeType !== 'text/html;profile=mcp-app') throw new Error('Sai MIME của UI.');
+    for (const id of cases.case_ids) get('cases').append(new Option(id, id));
+    if (!cases.case_ids.length) get('status').textContent = 'Chạy day24 run để tạo hồ sơ.';
+    view.srcdoc = resource.html;
+  } catch (error) {
+    get('status').textContent = error.message;
+  }
+}
+connect();
+</script>
+</html>

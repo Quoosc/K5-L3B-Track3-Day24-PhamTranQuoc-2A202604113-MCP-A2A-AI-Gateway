@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Điều tra trực tiếp · Day 24</title>
+<style>
+:root { color-scheme:light; background:#eeebdf; color:#28271e; font:16px/1.5 "Segoe UI",sans-serif; }
+* { box-sizing:border-box; } body { margin:0; } button,input,select { font:inherit; }
+header { color:#fffaf0; background:#23251e; }
+.bar { max-width:1320px; margin:auto; padding:26px 30px; display:flex; align-items:end;
+  justify-content:space-between; gap:20px; flex-wrap:wrap; }
+h1 { font:600 clamp(2.1rem,4vw,3.3rem)/1.1 "Segoe UI",sans-serif; margin:0; letter-spacing:-.025em; }
+h2 { font:650 1.55rem/1.15 "Segoe UI",sans-serif; margin:0; }
+form { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
+label { display:grid; gap:4px; font-weight:650; font-size:.86rem; min-width:0; }
+button,select,input { border:1px solid #8c897a; border-radius:5px; padding:8px 10px; }
+select,input { background:#fffcf4; color:#28271e; }
+button { color:#fff; background:#3b5433; border-color:#3b5433; cursor:pointer; }
+button:hover:enabled { background:#2b4425; }
+button:disabled { opacity:.55; cursor:default; }
+:focus-visible { outline:3px solid #aa7041; outline-offset:3px; }
+main { max-width:1320px; margin:auto; padding:22px 30px 36px; }
+.summary { display:flex; gap:10px 26px; align-items:center; flex-wrap:wrap; border-bottom:1px solid #a9a48e;
+  padding:0 0 16px; margin-bottom:20px; }
+#status { color:#36522d; font-weight:650; }
+#status[data-error=true] { color:#963d2c; }
+#headline { font: .88rem ui-monospace,monospace; overflow-wrap:anywhere; }
+.grid { display:grid; grid-template-columns:minmax(0,1.24fr) minmax(0,1fr); gap:30px; }
+section { min-width:0; } .heading { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+#counts { color:#5b5547; font-size:.85rem; }
+h3 { font-size:.9rem; margin:18px 0 5px; }
+ul,ol { list-style:none; padding:0; margin:0; }
+#calls { border-top:1px solid #c9c4b2; }
+#calls li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:16px; align-items:center;
+  border-bottom:1px solid #d6d1c0; padding:8px 0; }
+.name { font: .87rem ui-monospace,monospace; overflow-wrap:anywhere; }
+.retry { background:#f3d49a; color:#493210; border-radius:4px; padding:2px 7px; font-weight:650; }
+#timeline { max-height:315px; overflow:auto; scrollbar-color:#9d9d88 transparent; }
+#timeline li { border-top:1px solid #d7d3c1; padding:5px 5px 5px 0; overflow-wrap:anywhere; }
+small { color:#5a5548; display:block; }
+.chat { background:#fbfaf4; border-radius:10px; padding:22px; align-self:start; }
+#messages { margin:12px 0; max-height:420px; overflow:auto; }
+#messages li { padding:10px 0; border-top:1px solid #ddd9ca; overflow-wrap:anywhere; }
+#messages li p { margin:2px 0 0; }
+#chat-form label { flex:1 1 160px; } #chat-form input { width:100%; }
+@media (max-width:740px) { .grid { grid-template-columns:1fr; gap:22px; }
+  .bar,main { padding-left:17px; padding-right:17px; }
+  .chat { padding:16px; } }
+</style>
+<header>
+  <div class="bar">
+    <h1>Điều tra trực tiếp</h1>
+    <form id="investigate">
+      <label>Mã case <select id="case" required></select></label>
+      <button type="submit" disabled>Chạy điều tra</button>
+    </form>
+  </div>
+</header>
+<main>
+  <div class="summary">
+    <span id="status" role="status">Đang tải danh sách case</span>
+    <span id="headline"></span>
+  </div>
+  <div class="grid">
+    <section>
+      <div class="heading"><h2>Timeline</h2><span id="counts"></span></div>
+      <h3>Lời gọi MCP</h3>
+      <ul id="calls"></ul>
+      <h3>Sự kiện workflow</h3>
+      <ol id="timeline"></ol>
+    </section>
+    <section class="chat">
+      <h2>Tra cứu kết quả</h2>
+      <ol id="messages" aria-live="polite"></ol>
+      <form id="chat-form">
+        <label>Câu hỏi <input id="question" placeholder="Hoàn bao nhiêu?" required maxlength="250"
+          autocomplete="off" disabled></label>
+        <button type="submit" disabled>Gửi</button>
+      </form>
+    </section>
+  </div>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const investigate = get('investigate');
+const chat = get('chat-form');
+const calls = new Map();
+const messages = new Map();
+const money = new Intl.NumberFormat('vi-VN', {style:'currency',currency:'BRL',currencyDisplay:'code'});
+let state = {status:'idle',timeline:[],output:null};
+let thread = null;
+let retries = 0;
+let busy = false;
+
+function labelStatus(text,error = false) {
+  get('status').textContent = text;
+  get('status').dataset.error = error;
+}
+function controls() {
+  investigate.querySelector('button').disabled = busy || !get('case').value;
+  chat.querySelector('button').disabled = get('question').disabled = busy || state.status !== 'done';
+}
+function startMessage(role) {
+  const row = document.createElement('li');
+  const speaker = document.createElement('small');
+  speaker.textContent = role;
+  const content = document.createElement('p');
+  row.append(speaker,content);
+  get('messages').append(row);
+  row.scrollIntoView({block:'nearest'});
+  return content;
+}
+function updateCounts() {
+  get('counts').textContent = calls.size + ' tool call · ' + retries + ' retry';
+}
+function updateOutput() {
+  const output = state.output;
+  get('headline').textContent = output ?
+    [output.case_id,output.assessment.primary_issue,money.format(output.recommended_refund_brl)]
+      .join(' · ') : '';
+}
+function timelineRow(event) {
+  const row = document.createElement('li');
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = event.event_type + ' · ' + event.actor;
+  const info = document.createElement('small');
+  info.textContent = [event.tool_name,event.target,event.decision_code].filter(Boolean).join(' · ');
+  row.append(name,info);
+  get('timeline').append(row);
+}
+function apply(patch) {
+  if (patch.op === 'add' && patch.path === '/timeline/-') {
+    state.timeline.push(patch.value);
+    timelineRow(patch.value);
+  } else if (patch.op === 'replace' && patch.path === '/output') {
+    state.output = patch.value;
+    updateOutput();
+  } else if (patch.op === 'replace' && patch.path === '/status') {
+    state.status = patch.value;
+  } else {
+    throw new Error('State patch không được hỗ trợ.');
+  }
+}
+function receive(event) {
+  switch (event.type) {
+    case 'STATE_SNAPSHOT':
+      state = event.snapshot;
+      get('timeline').replaceChildren();
+      for (const entry of state.timeline) timelineRow(entry);
+      updateOutput();
+      break;
+    case 'STATE_DELTA':
+      for (const patch of event.delta) apply(patch);
+      break;
+    case 'TOOL_CALL_START': {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = event.toolCallName;
+      const meta = document.createElement('span');
+      meta.textContent = 'Đang gọi';
+      row.append(name,meta);
+      get('calls').append(row);
+      calls.set(event.toolCallId,meta);
+      updateCounts();
+      break;
+    }
+    case 'TOOL_CALL_RESULT': {
+      const result = JSON.parse(event.content);
+      const label = calls.get(event.toolCallId);
+      retries += result.retries;
+      label.textContent = result.error ? 'Lỗi · ' + result.error :
+        result.retries ? result.retries + ' retry · OK' : result.found ? 'OK' : 'Vắng dữ liệu';
+      if (result.retries) label.className = 'retry';
+      label.title = result.evidence_ref ?? '';
+      updateCounts();
+      break;
+    }
+    case 'TEXT_MESSAGE_START':
+      messages.set(event.messageId,startMessage('Agent'));
+      break;
+    case 'TEXT_MESSAGE_CONTENT':
+      messages.get(event.messageId).textContent += event.delta;
+      break;
+    case 'TEXT_MESSAGE_END':
+      messages.delete(event.messageId);
+      break;
+    case 'RUN_ERROR':
+      if (state.status === 'running') state.status = 'error';
+      labelStatus(event.message,true);
+      break;
+    case 'RUN_FINISHED':
+      labelStatus('Đã hoàn tất');
+      break;
+  }
+}
+async function stream(action, props, userMessages = []) {
+  busy = true;
+  controls();
+  labelStatus(action === 'investigate' ? 'Đang điều tra' : 'Đang tra kết quả');
+  try {
+    const response = await fetch('/run',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Accept':'text/event-stream'},
+      body:JSON.stringify({threadId:thread,runId:crypto.randomUUID(),messages:userMessages,
+        state:{},tools:[],context:[],forwardedProps:{action,...props}})
+    });
+    if (!response.ok || !response.body) throw new Error('Không mở được luồng SSE.');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let terminal = false;
+    try {
+      for (;;) {
+        const {done,value} = await reader.read();
+        buffer += decoder.decode(value,{stream:!done});
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop();
+        for (const frame of frames) {
+          const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).trimStart()).join('\n');
+          if (!data) continue;
+          const event = JSON.parse(data);
+          receive(event);
+          terminal ||= event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR';
+        }
+        if (done) break;
+      }
+      if (!terminal) throw new Error('Luồng đóng trước khi có kết quả.');
+    } finally {
+      await reader.cancel();
+    }
+  } catch (error) {
+    if (state.status === 'running') state.status = 'error';
+    labelStatus(error.message,true);
+  } finally {
+    busy = false;
+    controls();
+  }
+}
+investigate.addEventListener('submit', event => {
+  event.preventDefault();
+  thread = crypto.randomUUID();
+  state = {status:'running',timeline:[],output:null};
+  updateOutput();
+  retries = 0;
+  calls.clear();
+  messages.clear();
+  for (const id of ['calls','timeline','messages']) get(id).replaceChildren();
+  updateCounts();
+  stream('investigate',{case_id:get('case').value});
+});
+chat.addEventListener('submit', event => {
+  event.preventDefault();
+  const question = get('question').value.trim();
+  if (!question) return;
+  startMessage('Bạn').textContent = question;
+  get('question').value = '';
+  stream('follow_up',{},[{id:crypto.randomUUID(),role:'user',content:question}]);
+});
+async function loadCases() {
+  try {
+    const response = await fetch('/cases');
+    if (!response.ok) throw new Error('Chưa đọc được case-set. Chạy day24 validate-inputs.');
+    const cases = await response.json();
+    for (const id of cases.case_ids) get('case').append(new Option(id,id));
+    labelStatus('Chọn hồ sơ và chạy điều tra');
+    controls();
+  } catch (error) {
+    labelStatus(error.message,true);
+  }
+}
+loadCases();
+</script>
+</html>

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chi tiết hồ sơ</title>
+<style>
+:root { color-scheme:light; color:#25241d; background:#fcfbf6; font:15px/1.45 "Segoe UI",sans-serif; }
+* { box-sizing:border-box; } body { margin:0; }
+main { padding:clamp(16px,3vw,28px); }
+h1 { margin:0; font:600 clamp(1.6rem,4vw,2.5rem)/1.1 "Segoe UI",sans-serif; letter-spacing:-.025em; }
+h2 { font:650 1.15rem "Segoe UI",sans-serif; margin:0 0 12px; }
+#issue { color:#385132; margin:8px 0 3px; font:600 .92rem ui-monospace,monospace; }
+#meta { color:#5d5547; margin:0 0 20px; }
+#summary { border-bottom:1px solid #bdb8a8; padding-bottom:18px; }
+.grid { display:grid; grid-template-columns:1fr 1fr; column-gap:28px; }
+section { min-width:0; padding:18px 0; border-bottom:1px solid #d6d1c2; }
+#amount { font:650 1.45rem "Segoe UI",sans-serif; margin:0 0 6px; font-variant-numeric:tabular-nums; }
+ul { margin:0; padding:0; list-style:none; }
+li { padding:5px 0; overflow-wrap:anywhere; }
+small { display:block; color:#5d5547; }
+code,time { font:.78rem ui-monospace,monospace; overflow-wrap:anywhere; }
+#timeline { display:grid; gap:0 18px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+#timeline li { border-top:1px solid #e3dece; }
+form { margin-top:18px; display:flex; align-items:end; flex-wrap:wrap; gap:10px; }
+label { display:grid; gap:5px; font-weight:600; }
+input,button { font:inherit; padding:7px 9px; color:inherit; border:1px solid #8b8677; border-radius:5px; }
+input { max-width:100%; background:#fffdf6; }
+button { border-color:#385132; background:#385132; color:white; cursor:pointer; }
+button:disabled { opacity:.6; cursor:default; }
+button:hover:enabled { background:#263c21; }
+:focus-visible { outline:3px solid #875623; outline-offset:3px; }
+#flag-status { margin:0; align-self:center; color:#385132; }
+@media (max-width:560px) { .grid,#timeline { grid-template-columns:1fr; } }
+</style>
+<main>
+  <p id="waiting" role="status">Đang chờ hồ sơ từ host</p>
+  <div id="record" hidden>
+    <div id="summary">
+      <h1 id="case-id"></h1>
+      <p id="issue"></p>
+      <p id="meta"></p>
+      <form id="flag">
+        <label>Mã lý do <input name="reason" required value="CHECK_DATA_CONFLICT"
+            pattern="[A-Z][A-Z0-9_]{2,79}" maxlength="80"></label>
+        <button id="flag-button" type="button">Đánh dấu hồ sơ</button>
+        <p id="flag-status" role="status"></p>
+      </form>
+    </div>
+    <div class="grid">
+      <section><h2>Khoản hoàn</h2><p id="amount"></p><ul id="refunds"></ul></section>
+      <section><h2>Trách nhiệm</h2><ul id="parties"></ul></section>
+      <section><h2>Xung đột dữ liệu</h2><ul id="conflicts"></ul></section>
+      <section><h2>Bằng chứng và agent</h2><ul id="references"></ul></section>
+    </div>
+    <section><h2>Timeline</h2><ul id="timeline"></ul></section>
+  </div>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const money = new Intl.NumberFormat('vi-VN',{style:'currency',currency:'BRL',currencyDisplay:'code'});
+const pending = new Map();
+let current;
+let nextId = 0;
+const send = (method, params, id) =>
+  window.parent.postMessage({jsonrpc:'2.0',method,params,...(id ? {id} : {})},'*');
+
+function request(method, params) {
+  return new Promise((resolve,reject) => {
+    const id = ++nextId;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('Host không phản hồi.'));
+    }, 10000);
+    pending.set(id, {
+      resolve(value) { clearTimeout(timer); resolve(value); },
+      reject(error) { clearTimeout(timer); reject(error); }
+    });
+    send(method,params,id);
+  });
+}
+
+function rows(id, items, empty) {
+  const list = get(id);
+  list.replaceChildren();
+  for (const [label, detail, technical] of items.length ? items : [[empty]]) {
+    const row = document.createElement('li');
+    const value = document.createElement(technical ? 'code' : 'span');
+    value.textContent = label;
+    row.append(value);
+    if (detail) {
+      const sub = document.createElement('small');
+      sub.textContent = detail;
+      row.append(sub);
+    }
+    list.append(row);
+  }
+}
+
+function render(data) {
+  current = data.case_id;
+  get('case-id').textContent = data.case_id;
+  get('issue').textContent = data.assessment.primary_issue;
+  get('meta').textContent = data.assessment.case_status + ' · Confidence ' + data.assessment.confidence;
+  get('amount').textContent = money.format(data.recommended_refund_brl);
+  rows('refunds',data.refund_lines.map(r => [money.format(r.amount_brl) + ' · ' + r.reason_code,r.entity_id]),
+    'Không phát sinh khoản hoàn');
+  rows('parties',data.responsible_parties.map(p => [p.party_type,p.party_id]),'Không có bên cần xử lý');
+  rows('conflicts',data.data_conflicts.map(c =>
+    [c.field + ' · ưu tiên ' + c.selected_source,c.sources.join(' / ') + ' · ' + c.resolution_code]),
+    'Không ghi nhận xung đột');
+  rows('references',data.evidence_refs.map(e => [e.ref,e.actors.join(', '),true]),'Không có ref');
+  rows('timeline',data.timeline.map(e => [e.event_type + ' · ' + e.actor,
+    [e.tool_name,e.decision_code,e.occurred_at?.slice(11,19)].filter(Boolean).join(' · '),true]),
+    'Chưa có trace');
+  get('waiting').hidden = true;
+  get('record').hidden = false;
+}
+window.addEventListener('message', event => {
+  if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
+  const {id,method,params,result,error} = event.data;
+  if (pending.has(id)) {
+    const callback = pending.get(id);
+    pending.delete(id);
+    if (error) callback.reject(new Error(error.message));
+    else callback.resolve(result);
+  } else if (method === 'ui/notifications/tool-input') {
+    current = undefined;
+    get('record').hidden = true;
+    get('waiting').hidden = false;
+    get('waiting').textContent = 'Đang đọc ' + (params?.arguments?.case_id ?? 'hồ sơ');
+    get('flag-status').textContent = '';
+  } else if (method === 'ui/notifications/tool-result') {
+    if (params?.structuredContent && !params.isError) render(params.structuredContent);
+    else get('waiting').textContent = params?.content?.[0]?.text ?? 'Host chưa trả hồ sơ.';
+  }
+});
+get('flag-button').addEventListener('click', async () => {
+  const reason = get('flag').elements.reason;
+  if (!current || !reason.reportValidity()) return;
+  const caseId = current;
+  const button = get('flag-button');
+  button.disabled = true;
+  get('flag-status').textContent = 'Đang lưu…';
+  try {
+    const result = await request('tools/call', {name:'flag_case', arguments:{
+      case_id:caseId,reason_code:reason.value
+    }});
+    if (result.isError) throw new Error(result.content[0].text);
+    if (current === caseId) {
+      get('flag-status').textContent = result.structuredContent.created ?
+        'Đã lưu đánh dấu' : 'Hồ sơ đã có đánh dấu này';
+    }
+  } catch (error) {
+    if (current === caseId) get('flag-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+async function connect() {
+  try {
+    await request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Case Review',
+      version:'1.0.0'},appCapabilities:{}});
+    send('ui/notifications/initialized',{});
+    new ResizeObserver(() => {
+      const height = document.querySelector('main').getBoundingClientRect().height;
+      send('ui/notifications/size-changed',{width:document.documentElement.clientWidth,height});
+    }).observe(document.querySelector('main'));
+  } catch (error) {
+    get('waiting').textContent = error.message;
+  }
+}
+connect();
+</script>
+</html>

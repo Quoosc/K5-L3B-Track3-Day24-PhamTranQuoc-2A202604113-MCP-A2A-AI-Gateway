@@ -1,57 +1,58 @@
 # Architecture Record · Day 24 · Track 3
 
-Cập nhật tài liệu này cùng source; thay mọi ô `TODO` và mọi đoạn hướng dẫn bằng thiết kế của bạn. Mục tiêu là mô tả quyết định có thể kiểm chứng, không ghi prompt bí mật hoặc chain-of-thought.
-
-## 1. System overview
-
-Vẽ hoặc mô tả luồng từ `inputs/<case_id>.json` đến MCP calls, specialist agents, verifier, output và trace. Có thể bắt đầu từ sơ đồ trong [README](README.md#kiến-trúc-hệ-thống) rồi sửa theo thiết kế của bạn.
+## 1. Luồng xử lý
 
 ```text
-Input → Coordinator → Specialists → Verifier → Output
-                         │              │
-                         └── MCP ───────┴── Trace
+case-set + inputs → CLI → solve_case → Investigation.decide
+                                      ├─ specialist → ResilientGateway → MCP
+                                      │                         └─ audit do server ghi
+                                      └─ render → verify → output
+                       trace vòng đời + trace giao việc → traces/trace.jsonl
+outputs + trace + audit được lọc theo ref → day24 package → submission.zip
 ```
 
-## 2. Agent ownership
+CLI xác thực case-set, phát `case_received`, chạy từng case, kiểm schema trước khi ghi JSON và phát `case_finalized`. Bộ luật dùng nội dung khiếu nại để chọn miền kiểm tra. Mọi số tiền, ngày giao, trạng thái và trách nhiệm đều xuất phát từ evidence có phạm vi case và policy phù hợp.
 
-| Actor | Input | Trách nhiệm | Output/handoff |
-| --- | --- | --- | --- |
-| Coordinator | TODO | TODO | TODO |
-| Order/item | TODO | TODO | TODO |
-| Payment | TODO | TODO | TODO |
-| Shipment | TODO | TODO | TODO |
-| Policy | TODO | TODO | TODO |
-| Verifier | TODO | TODO | TODO |
+## 2. Quyền và đầu ra của từng actor
 
-Nêu rõ actor nào được quyền gọi tool nào. Tránh cho mọi agent quyền truy vấn tất cả tool nếu không cần thiết.
+| Actor | Input | Tool giới hạn trong workflow | Bàn giao |
+|---|---|---|---|
+| `coordinator` | Case, một order ID trong `referenced_order_ids`, lời khách | Điều phối gọi qua `Investigation.ask` theo bảng `TOOLS` | Chọn nhánh, ghép output và chuyển verifier |
+| `order-agent` | Case ID, order ID | `get_order`, `get_order_items` | Trạng thái và mốc hẹn, item, seller, giá, freight và hạn bàn giao |
+| `payment-agent` | Case ID, order ID đã xác nhận | `get_payments` | Capture, giá trị, authorization và payment reference |
+| `shipment-agent` | Case ID, order ID đã xác nhận | `get_shipment` | Carrier, timestamp bàn giao, timestamp giao và shipment ID |
+| `refund-agent` | Case ID, order ID đã xác nhận, yêu cầu tra tình trạng hoàn | `get_refunds` | Trạng thái, số tiền, hạn và refund ID của hồ sơ có sẵn |
+| `policy-agent` | Case ID, topic của nhánh | `get_policy` | Quy tắc refund, thanh toán, giao hàng, SLA hoặc ưu tiên nguồn |
+| `verifier` | Output nháp, quyết định và danh sách `Finding` | Kiểm nội bộ | PASS hoặc hạ xuống hồ sơ cần điều tra |
 
-## 3. Giao tiếp giữa các agent
+## 3. Giao tiếp nội bộ
 
-Mô tả dữ liệu mà coordinator giao cho từng agent và nhận lại (message envelope), correlation theo `case_id`, điều kiện handoff, timeout và cách tránh vòng lặp. Chỉ trace sự kiện/decision code quan sát được; không trace nội dung suy luận riêng.
+Các actor là vai trò trong cùng tiến trình Python. Task mang `case_id`, tool và một đối số có scope gồm order ID hoặc topic. `Finding` giữ `case_id`, actor, tool, đối số đã kiểm, ref và payload. Dấu `found=false` là kết quả bàn giao xác nhận vắng entity. Mỗi yêu cầu hợp lệ phát `task_assigned`, `tool_result_consumed`, rồi `handoff` về coordinator. Handoff mang decision code, trạng thái sẵn có hoặc vắng nguồn và ref. Phát hiện cụ thể được chuyển trong đối tượng Python, giữ trace ở mức thao tác quan sát được.
 
-## 4. Evidence lifecycle
+Luồng tuần tự hoàn thành từng task rồi mới giao task tiếp theo. Các nhánh `decide` có số bước hữu hạn, giữ một scope trong mỗi `Investigation` và gọi mỗi cặp tool/đối số tối đa một lần. Lớp gateway giới hạn 60 giây mỗi attempt và tối đa 3 attempt cho lỗi tạm thời. Case có nhiều order chưa xác định được ưu tiên sẽ cần điều tra tiếp. Các miền nguồn hợp lệ và tham số được MCP áp scope ở phía server.
 
-Mô tả cách validate MCP response, lưu `evidence_ref`, map evidence vào claim/output và emit `tool_result_consumed`. Evidence không được tái sử dụng giữa các case.
+## 4. Vòng đời evidence
 
-## 5. Failure policy
+`EvidenceGateway.call` xác thực JSON Schema của envelope. `ask` so `domain` và định danh trả về với yêu cầu trước khi tạo `Finding` và phát `tool_result_consumed`. Mỗi quyết định dùng dữ liệu theo miền. Ví dụ một đơn giao trễ cần mốc hẹn từ order, timestamp từ shipment, mốc hạn bàn giao và freight từ items, cùng policy điều kiện bồi hoàn. Nếu mốc giao của carrier khác đơn, thêm policy `data_sources` để chứng minh cách chọn carrier. Ref xuất hiện trong claim, output và trace verifier. Server cấp ref và ghi audit gắn case, team, tool và run. `package` lọc audit theo ref được dùng trong output hoặc trace.
 
-| Failure | Retry? | Fallback | Trace event/code |
-| --- | --- | --- | --- |
-| MCP timeout / 5xx / 429 | Có: tối đa 3 lần, exponential backoff + jitter, `call_timeout` 60s (`resilience.py`) | Hết lần retry thì `GatewayError(transient)`, case ra `insufficient_evidence` (`fallback.py`) | `verification_completed`, `FALLBACK_TOOL_TRANSIENT` |
-| Not found | Không: cache âm theo idempotency key | `try_call` để agent hạ cấp kết luận, hoặc fallback của CLI | `FALLBACK_TOOL_NOT_FOUND` |
-| Response sai evidence contract | Không | Fallback, không dùng dữ liệu đó | `FALLBACK_TOOL_INVALID_RESPONSE` |
-| LLM lỗi / timeout / JSON hỏng | Failover qua provider kế tiếp, circuit breaker (`llm_gateway.py`) | Rule fallback bắt buộc | Không trace prompt; ghi `provider` vào attributes nếu cần |
-| Source conflict | TODO | TODO | TODO |
-| Invalid specialist result | TODO | TODO | TODO |
+## 5. Xử lý lỗi
 
-Kiểm thử offline: `day24 simulate` và `pytest` (xem `docs/resilience.md`).
+| Tín hiệu | Xử lý | Dấu vết |
+|---|---|---|
+| Timeout, 429, 503 `service unavailable, try again` | Gateway thử tối đa 3 attempt, backoff cơ sở 0,5 s, nhân đôi và jitter ±25%. Hết attempt thì CLI ghi fallback cho case và tiếp tục batch | `FALLBACK_TOOL_TRANSIENT` |
+| Lỗi tool vĩnh viễn hoặc envelope sai schema | Sử dụng phân loại starter. `not_found` và `invalid_request` được cache âm, lỗi response được báo ngay. CLI ghi fallback | `FALLBACK_TOOL_NOT_FOUND`, `FALLBACK_TOOL_INVALID_REQUEST` hoặc `FALLBACK_TOOL_INVALID_RESPONSE` |
+| Tool xác nhận `found=false` | Giữ ref, chuyển `needs_investigation` nếu thiếu nguồn bắt buộc | `*_ABSENT`, `NEEDS_EVIDENCE_...` |
+| Xung đột timestamp giao | Tra `data_sources`, chọn carrier nếu policy xác nhận và ghi `data_conflicts`. Policy thiếu căn cứ thì hạ cấp | `APPLY_DATA_SOURCES` khi có quy tắc |
+| Kết quả sai domain, sai entity hoặc không hỗ trợ claim | Dừng nhánh. Giữ các ref đã tiếp nhận hợp lệ rồi dùng `insufficient_evidence`. Lỗi lập trình bất ngờ được phát hiện ở entry point | `INVALID_SOURCE_SCOPE` hoặc `NEEDS_EVIDENCE_...` |
+| Request trùng | Gateway lập idempotency key từ case, tool và args. Cache trong bộ nhớ hoặc dùng chung in-flight call. CLI dọn cache khi xong case | `cache_hits` trong số đo CLI |
 
-Retry phải có giới hạn và idempotent. Không chuyển missing evidence thành dữ liệu phỏng đoán.
+## 6. Invariant của verifier
 
-## 6. Verification invariants
+`verify` đối chiếu ref của claim với ledger của case, actor của tool và các tool bắt buộc theo loại kết luận. Đối chiếu entity với bản ghi đã lấy, refund line với order/payment/refund ID hợp lệ và tổng với số centavo của quyết định. Phải dùng BRL, mỗi refund line có tiền dương, `no_action` có 0 tiền hoàn, `action_required` có action, seller chịu trách nhiệm phải hiện diện trong `seller_ids` và action không lặp. Confidence 0,99 khi evidence trực tiếp xác nhận nhánh, 0,96 khi phải áp policy ưu tiên nguồn, và 0,2 khi thiếu căn cứ. Đây là mức tin cậy theo luật của bài lab. Lỗi invariant chuyển sang `needs_investigation`, 0 BRL, kèm quyết định cần xem lại. CLI kiểm schema và ID sau khi solver hoàn tất.
 
-Liệt kê kiểm tra trước finalize: schema, entity scope, evidence ownership, claim linkage, money totals, responsibility/action consistency và confidence bounds.
+## 7. Tái lập
 
-## 7. Reproducibility
-
-Ghi model/config, dependency pinning, concurrency limit, random seed (nếu có), lệnh chạy và các giới hạn tài nguyên. Không ghi API key.
+- Starter `8355a6de550d73faeb50fa14ad410922046a6b68`, `l3a / olist-v2`, schema `day24-l3a-output-v2`. Python 3.12 trong venv, MCP 2.3.0, httpx2 2.18.1, jsonschema 4.26.0 và AG-UI 1.0.0 theo các khoảng version trong `pyproject.toml`.
+- Solver chạy bằng luật. CLI concurrency 1 case, một lời gọi logic tại một thời điểm, độ trễ tiêm 0 ms. Các lần chạy CLI dùng seed mặc định do hệ thống chọn cho lỗi tiêm và jitter. Vì seed và ref ngẫu nhiên nên chỉ tái lập điều kiện, số đo retry có thể dao động. SHA workflow trong CSV là SHA-256 12 ký tự của byte gốc `workflow.py`, phụ thuộc kiểu xuống dòng của working tree.
+- Dựng dữ liệu bằng `scripts/download_data.ps1`, rồi `day24 validate-inputs`. Kiểm cơ chế offline bằng `day24 simulate`. Mỗi mức lỗi dùng tiến trình server mới, `day24 mcp-tools`, rồi `day24 run --note "fault=<mức>"`. Khởi động lại server mặc định, chạy `day24 run --note final`, `day24 validate`, `day24 package`, `day24 verify --mssv 2A202604113`. ZIP giới hạn 1 MiB mỗi tệp và 12 MiB tổng chưa nén.
+- Demo MCP Apps đọc output và trace đã sinh. Demo AG-UI chạy lại solver qua gateway có quan sát, ghi `traces/agui-trace.jsonl`. Cả hai ứng dụng demo chạy loopback. Lượt nộp dùng trace do CLI quản lý.
