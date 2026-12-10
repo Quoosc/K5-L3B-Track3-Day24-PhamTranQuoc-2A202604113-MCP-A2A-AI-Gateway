@@ -96,7 +96,7 @@ Khách hỏi tiền hoàn cho đơn đã hủy đang ở đâu. `order-agent` x�
 
 ## 5. Ghi nhận hỗ trợ
 
-Codex hỗ trợ xuyên suốt từ đọc repo, cài môi trường, triển khai solver/trace/verifier, viết ứng dụng và test bonus, chạy và đọc thí nghiệm, chụp demo trình duyệt bằng Playwright, soạn kiến trúc và báo cáo, tới kiểm ZIP và chuẩn bị nộp Git. Dự đoán ở mục 0 do Codex soạn trước khi đo. Số liệu và ref đến từ CLI và Evidence Gateway của fork cá nhân. Quốc sẽ tự đọc, kiểm tra và quyết định nội dung giữ lại, đồng thời chịu trách nhiệm giải thích trước Coach. Bài được triển khai solo trong phiên này, không có phần trao đổi với bạn học được cung cấp.
+Codex hỗ trợ xuyên suốt từ đọc repo, cài môi trường, triển khai solver/trace/verifier, viết ứng dụng và test bonus, chạy và đọc thí nghiệm, chụp demo trình duyệt bằng Playwright, soạn kiến trúc và báo cáo, tới kiểm ZIP và chuẩn bị nộp Git. Dự đoán ở mục 0 do Codex soạn trước khi đo. Số liệu và ref đến từ CLI và Evidence Gateway của fork cá nhân. Tôi thực hiện bài lab theo hình thức cá nhân và đã đọc lại báo cáo trước khi chốt.
 
 Tài liệu đã dùng gồm [RULES](../../RULES.md), [RUBRIC](../../RUBRIC.md), [SUBMISSION](../../SUBMISSION.md), [CHECKPOINTS](../../CHECKPOINTS.md), [GUIDE](../../docs/GUIDE.md), [mock server](../../docs/mock-server.md), [resilience](../../docs/resilience.md), [scoring policy](../../contracts/scoring/scoring-policy-v2.json), [đề MCP Apps](../../docs/advanced/01-mcp-apps.md) và [đề AG-UI](../../docs/advanced/02-ag-ui.md). Phần giao thức tham khảo [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) và [AG-UI](https://docs.ag-ui.com/introduction).
 
